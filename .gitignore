@@ -1,0 +1,36 @@
+# =========================
+# Python (Backend)
+# =========================
+backend/__pycache__/
+backend/**/*.pyc
+backend/.env
+backend/.venv/
+backend/venv/
+
+# =========================
+# Node.js (Frontend)
+# =========================
+frontend/node_modules/
+frontend/.env
+frontend/.env.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# =========================
+# Build / Output
+# =========================
+frontend/dist/
+frontend/build/
+
+# =========================
+# Editor / IDE
+# =========================
+.vscode/
+.idea/
+
+# =========================
+# OS generated files
+# =========================
+.DS_Store
+Thumbs.db
