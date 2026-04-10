@@ -320,7 +320,7 @@ const PricePrediction = () => {
         </>
       )}
 
-      <style jsx>{`
+      <style>{`
         .checkbox-label {
           display: flex;
           align-items: center;

@@ -6,6 +6,7 @@ Handles LSTM-based price prediction with user-selectable horizons
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 import pandas as pd
+import numpy as np
 from datetime import datetime, date
 import logging
 
@@ -79,6 +80,30 @@ async def predict_stock_price(request: PredictionRequest):
             retrain_model=False  # Use cached model if available
         )
         
+        # Helper to safely convert float values — returns None for NaN/Infinity
+        def safe_float(val):
+            try:
+                f = float(val)
+                if pd.isna(f) or not np.isfinite(f):
+                    return None
+                return f
+            except (TypeError, ValueError):
+                return None
+
+        # Sanitize predictions
+        for pred in prediction_response.predictions:
+            pred.predicted_price = safe_float(pred.predicted_price)
+            pred.confidence_lower = safe_float(pred.confidence_lower)
+            pred.confidence_upper = safe_float(pred.confidence_upper)
+        
+        prediction_response.last_actual_price = safe_float(prediction_response.last_actual_price)
+        
+        # Sanitize metrics
+        if prediction_response.model_metrics:
+            for k, v in prediction_response.model_metrics.items():
+                if isinstance(v, (float, int, np.floating, np.integer)):
+                    prediction_response.model_metrics[k] = safe_float(v)
+
         logger.info(f"Successfully generated predictions for {request.ticker}")
         return prediction_response
         

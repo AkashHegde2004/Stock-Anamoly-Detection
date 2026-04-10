@@ -62,14 +62,32 @@ async def analyze_risk(request: Dict[str, Any]):
         # Get risk interpretation
         risk_interpretation = risk_service.get_risk_interpretation(risk_metrics)
         
+        # Helper to safely convert float values — returns None for NaN/Infinity
+        def safe_float(val):
+            try:
+                f = float(val)
+                if pd.isna(f) or not np.isfinite(f):
+                    return None
+                return f
+            except (TypeError, ValueError):
+                return None
+
+        # Sanitize risk metrics
+        sanitized_metrics = {}
+        for k, v in risk_metrics.items():
+            if isinstance(v, (float, int, np.floating, np.integer)):
+                sanitized_metrics[k] = safe_float(v)
+            else:
+                sanitized_metrics[k] = v
+
         # Prepare historical data for charts
         historical_data = []
         for index, row in df.iterrows():
             historical_data.append({
                 "date": index.strftime("%Y-%m-%d"),
-                "close": float(row['Close']),
-                "volume": int(row['Volume']),
-                "returns": float(row.get('returns', 0)) if 'returns' in row else 0
+                "close": safe_float(row.get('Close', 0)),
+                "volume": int(row.get('Volume', 0)),
+                "returns": safe_float(row.get('returns', 0))
             })
         
         # Calculate rolling metrics for charts
@@ -84,16 +102,18 @@ async def analyze_risk(request: Dict[str, Any]):
         drawdown_chart_data = []
         
         for index, row in df.iterrows():
-            if pd.notna(row.get('rolling_volatility')):
+            v = safe_float(row.get('rolling_volatility'))
+            if v is not None:
                 volatility_chart_data.append({
                     "date": index.strftime("%Y-%m-%d"),
-                    "volatility": float(row['rolling_volatility'])
+                    "volatility": v
                 })
             
-            if pd.notna(row.get('drawdown')):
+            d = safe_float(row.get('drawdown'))
+            if d is not None:
                 drawdown_chart_data.append({
                     "date": index.strftime("%Y-%m-%d"),
-                    "drawdown": float(row['drawdown'])
+                    "drawdown": d
                 })
         
         response = {
@@ -104,7 +124,7 @@ async def analyze_risk(request: Dict[str, Any]):
                 "end_date": end_date.isoformat(),
                 "total_days": len(df)
             },
-            "risk_metrics": risk_metrics,
+            "risk_metrics": sanitized_metrics,
             "risk_interpretation": risk_interpretation,
             "historical_data": historical_data,
             "chart_data": {
@@ -114,12 +134,27 @@ async def analyze_risk(request: Dict[str, Any]):
         }
         
         logger.info(f"Successfully completed risk analysis for {ticker}")
+        
+        # Final debug check for NaNs in the response dictionary
+        def check_nans(d, path=""):
+            if isinstance(d, dict):
+                for k, v in d.items():
+                    check_nans(v, f"{path}.{k}")
+            elif isinstance(d, list):
+                for i, v in enumerate(d[:10]): # Check first 10 items
+                    check_nans(v, f"{path}[{i}]")
+            elif isinstance(d, float):
+                if pd.isna(d) or not np.isfinite(d):
+                    logger.error(f"FOUND NON-JSON COMPLIANT FLOAT: {path} = {d}")
+        
+        check_nans(response)
+        
         return response
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error in risk analysis: {str(e)}")
+        logger.error(f"Error in risk analysis: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error during risk analysis: {str(e)}"
@@ -142,8 +177,8 @@ async def get_llm_risk_insights(request: Dict[str, Any]):
         
         logger.info(f"Generating LLM insights for {ticker}")
         
-        # Generate insights using LLM
-        insights = llm_service.generate_risk_insights(
+        # Generate detailed structured report using Groq
+        insights = llm_service.generate_groq_risk_report(
             ticker=ticker,
             risk_metrics=risk_data.get("risk_metrics", {}),
             risk_interpretation=risk_data.get("risk_interpretation", {})

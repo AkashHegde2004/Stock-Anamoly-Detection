@@ -1,7 +1,7 @@
 {
-  "name": "stock-analysis-frontend",
+  "name": "anomaly-detection-stocks-frontend",
   "version": "1.0.0",
-  "description": "Frontend for Intelligent Stock Market Analysis System",
+  "description": "Frontend for Anomaly Detection in Stocks Using Deep Learning Models with Integrated Anomaly Classification and Explainable AI Techniques",
   "private": true,
   "dependencies": {
     "@testing-library/jest-dom": "^5.16.5",
@@ -11,6 +11,8 @@
     "chart.js": "^4.5.1",
     "chartjs-adapter-date-fns": "^3.0.0",
     "date-fns": "^2.30.0",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.323.0",
     "react": "^18.2.0",
     "react-chartjs-2": "^5.2.0",

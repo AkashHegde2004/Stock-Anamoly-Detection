@@ -1,23 +1,36 @@
-# Stock Market Analysis Frontend
+# Anomaly Detection in Stocks Using Deep Learning Models - Frontend
 
-A React-based frontend for the Intelligent Stock Market Analysis System that provides comprehensive stock analysis, anomaly detection, price prediction, and AI-powered insights for Indian stocks (NSE/BSE).
+A React-based frontend for the "Anomaly Detection in Stocks Using Deep Learning Models with Integrated Anomaly Classification and Explainable AI Techniques" project that provides comprehensive stock analysis, deep learning-based anomaly detection, price prediction, and explainable AI insights for Indian stocks (NSE/BSE).
 
-## Features
+## Project Overview
 
-- 📊 **Real-time Stock Analysis** - Fetch and analyze stock data with technical indicators
-- 🔍 **Hybrid Anomaly Detection** - LSTM Autoencoder + Isolation Forest + Statistical methods
-- 🔮 **Price Prediction** - LSTM-based predictions with confidence bands
-- ⚠️ **Risk Analysis** - Comprehensive risk metrics and portfolio analysis
-- 🤖 **AI Insights** - LLM-powered explanations and investment recommendations
+This frontend application is part of an academic research project focused on developing advanced deep learning models for stock market anomaly detection. The system integrates multiple machine learning approaches with explainable AI techniques to provide intelligent stock market analysis.
 
-## Tech Stack
+## Key Features
+
+- � ***Deep Learning Anomaly Detection** - LSTM Autoencoder for sophisticated pattern recognition
+- 🔍 **Hybrid ML Approach** - Integration of Isolation Forest and statistical methods  
+- 📊 **Anomaly Classification** - Categorized detection with explainable results
+- 🤖 **Explainable AI** - LLM-powered natural language explanations
+- 📈 **Technical Analysis** - Comprehensive technical indicators and market analysis
+- 🔮 **Price Prediction** - LSTM-based forecasting with confidence intervals
+- ⚠️ **Risk Analysis** - Advanced risk metrics and portfolio optimization
+
+## Technical Architecture
 
 - **React 18** - Modern React with functional components and hooks
-- **React Router** - Client-side routing
-- **Chart.js** - Interactive charts and visualizations
-- **Axios** - HTTP client for API communication
-- **React Hot Toast** - Toast notifications
-- **CSS3** - Custom styling with responsive design
+- **Chart.js** - Interactive visualizations for anomaly detection and analysis
+- **React Router** - Single-page application routing
+- **Axios** - RESTful API communication with backend services
+- **Responsive Design** - Mobile-first approach with CSS Grid and Flexbox
+
+## Academic Research Focus
+
+This frontend supports the following research objectives:
+- **Anomaly Detection Visualization** - Interactive display of detected anomalies with classification
+- **Model Comparison Interface** - Side-by-side comparison of different ML approaches
+- **Explainable AI Dashboard** - Natural language interpretation of model results
+- **Performance Analytics** - Comprehensive metrics and evaluation displays
 
 ## Getting Started
 

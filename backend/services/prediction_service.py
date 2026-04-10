@@ -112,14 +112,26 @@ class PredictionService:
             last_date = df.index[-1]
             future_dates = self._generate_future_dates(last_date, horizon)
             
+            # Calculate volatility for reality constraints
+            recent_returns = df['Close'].pct_change().tail(30).dropna()
+            daily_vol = recent_returns.std()
+            if pd.isna(daily_vol) or daily_vol == 0:
+                daily_vol = 0.02 # fallback 2% daily vol
+            
+            last_actual_price = float(df['Close'].iloc[-1])
+
             # Create prediction points
             prediction_points = []
             
             if horizon == 1:
-                # Single-step prediction
+                raw_pred = float(predictions[-1])
+                # Cap the move to +/- 3 std deviations of daily volatility
+                max_move = 3 * daily_vol
+                constrained_pred = max(last_actual_price * (1 - max_move), min(last_actual_price * (1 + max_move), raw_pred))
+                
                 pred_point = PredictionPoint(
                     date=future_dates[0],
-                    predicted_price=float(predictions[-1]),
+                    predicted_price=constrained_pred,
                     confidence_lower=float(lower_bounds[-1]) if lower_bounds is not None else None,
                     confidence_upper=float(upper_bounds[-1]) if upper_bounds is not None else None
                 )
@@ -130,14 +142,30 @@ class PredictionService:
                 last_lower = lower_bounds[-1] if lower_bounds is not None else None
                 last_upper = upper_bounds[-1] if upper_bounds is not None else None
                 
+                # Blend the prediction towards actual price at the start, and apply volatility caps
+                current_price_anchor = last_actual_price
                 for i in range(horizon):
+                    # Max allowed move from the original price, expanding by sqrt(time)
+                    max_move = 2.5 * daily_vol * np.sqrt(i + 1)
+                    raw_pred = float(last_prediction[i])
+                    
+                    # Dampen extreme jumps (LSTM noise) by blending it with continuous price
+                    blended_pred = (raw_pred * 0.4) + (current_price_anchor * 0.6)
+                    
+                    # Constrain to statistically realistic bounds
+                    upper_limit = last_actual_price * (1 + max_move)
+                    lower_limit = last_actual_price * (1 - max_move)
+                    constrained_pred = max(lower_limit, min(upper_limit, blended_pred))
+                    
                     pred_point = PredictionPoint(
                         date=future_dates[i],
-                        predicted_price=float(last_prediction[i]),
+                        predicted_price=constrained_pred,
                         confidence_lower=float(last_lower[i]) if last_lower is not None else None,
                         confidence_upper=float(last_upper[i]) if last_upper is not None else None
                     )
                     prediction_points.append(pred_point)
+                    # Update anchor smoothly
+                    current_price_anchor = constrained_pred
             
             # Get model metrics
             model_metrics = {
@@ -202,13 +230,22 @@ class PredictionService:
             last_price = float(df['Close'].iloc[-1])
             
             for i in range(horizon):
-                # Simple trend continuation with some randomness
-                trend_factor = reg.coef_[0] * (i + 1)
-                predicted_price = last_price + trend_factor
+                # Simple trend continuation with dampening to prevent linear runaway
+                dampening_factor = 1.0 / (1.0 + (i * 0.1))
+                trend_factor = reg.coef_[0] * (i + 1) * dampening_factor
+                
+                raw_predicted_price = last_price + trend_factor
+                
+                # Volatility-based realism caps
+                max_move = 2.5 * (volatility / np.sqrt(252)) * np.sqrt(i + 1)
+                upper_limit = last_price * (1 + max_move)
+                lower_limit = last_price * (1 - max_move)
+                
+                predicted_price = max(lower_limit, min(upper_limit, raw_predicted_price))
                 
                 # Add confidence bands based on volatility
                 if include_confidence_bands:
-                    confidence_range = predicted_price * volatility * 0.1 * np.sqrt((i + 1) / 252)
+                    confidence_range = predicted_price * (volatility / np.sqrt(252)) * 1.5 * np.sqrt(i + 1)
                     confidence_lower = predicted_price - confidence_range
                     confidence_upper = predicted_price + confidence_range
                 else:

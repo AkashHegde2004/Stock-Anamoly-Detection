@@ -8,9 +8,11 @@ import {
   LinearScale,
   PointElement,
   LineElement,
+  BarElement,
   Title,
   Tooltip,
   Legend,
+  Filler
 } from 'chart.js';
 import { TECHNICAL_INDICATORS, DEFAULT_STOCKS } from '../config/api';
 import { formatCurrency, formatLargeNumber, formatDate, formatErrorMessage, getDefaultDateRange } from '../utils/formatters';
@@ -20,9 +22,11 @@ ChartJS.register(
   LinearScale,
   PointElement,
   LineElement,
+  BarElement,
   Title,
   Tooltip,
-  Legend
+  Legend,
+  Filler
 );
 
 const StockAnalysis = () => {
@@ -78,65 +82,135 @@ const StockAnalysis = () => {
     }
   };
 
-  const prepareChartData = () => {
+  const prepareMainChartData = () => {
     if (!stockData || !stockData.data) return null;
 
     const labels = stockData.data.map(item => 
       formatDate(item.date, { month: 'short', day: 'numeric' })
     );
     
+    // Calculate if trend is positive or negative
+    const startPrice = stockData.data[0].close;
+    const endPrice = stockData.data[stockData.data.length - 1].close;
+    const isPositive = endPrice >= startPrice;
+    
+    // Trading app aesthetics for the main line
+    const mainColor = isPositive ? 'rgb(14, 203, 129)' : 'rgb(246, 70, 93)';
+    const mainBg = isPositive ? 'rgba(14, 203, 129, 0.1)' : 'rgba(246, 70, 93, 0.1)';
+
     const datasets = [
       {
         label: 'Close Price',
         data: stockData.data.map(item => item.close),
-        borderColor: 'rgb(102, 126, 234)',
-        backgroundColor: 'rgba(102, 126, 234, 0.1)',
-        tension: 0.1
+        borderColor: mainColor,
+        backgroundColor: mainBg,
+        borderWidth: 2,
+        tension: 0.1,
+        pointRadius: 0,
+        pointHoverRadius: 5,
+        fill: true,
+        yAxisID: 'y'
       }
     ];
 
-    // Add technical indicators
-    if (formData.indicators.includes('sma_20')) {
-      datasets.push({
-        label: 'SMA (20)',
-        data: stockData.data.map(item => item.technical_indicators?.sma_20),
-        borderColor: 'rgb(255, 99, 132)',
-        backgroundColor: 'rgba(255, 99, 132, 0.1)',
-        tension: 0.1
-      });
-    }
+    const indicatorConfig = {
+      sma_20: { label: 'SMA (20)', color: 'rgb(255, 99, 132)' },
+      sma_50: { label: 'SMA (50)', color: 'rgb(54, 162, 235)' },
+      sma_200: { label: 'SMA (200)', color: 'rgb(153, 102, 255)' },
+      ema_12: { label: 'EMA (12)', color: 'rgb(255, 159, 64)' },
+      ema_26: { label: 'EMA (26)', color: 'rgb(201, 203, 207)' },
+      vwap: { label: 'VWAP', color: 'rgb(75, 192, 192)' }
+    };
 
-    if (formData.indicators.includes('sma_50')) {
-      datasets.push({
-        label: 'SMA (50)',
-        data: stockData.data.map(item => item.technical_indicators?.sma_50),
-        borderColor: 'rgb(54, 162, 235)',
-        backgroundColor: 'rgba(54, 162, 235, 0.1)',
-        tension: 0.1
-      });
-    }
+    formData.indicators.forEach(ind => {
+      // Standard Price-bound overlays
+      if (indicatorConfig[ind]) {
+        datasets.push({
+          label: indicatorConfig[ind].label,
+          data: stockData.data.map(item => item.technical_indicators?.[ind]),
+          borderColor: indicatorConfig[ind].color,
+          backgroundColor: indicatorConfig[ind].color.replace(')', ', 0.1)').replace('rgb', 'rgba'),
+          tension: 0.1,
+          borderWidth: 1.5,
+          pointRadius: 0,
+          yAxisID: 'y'
+        });
+      }
+      
+      // Multi-component overlays
+      if (ind === 'bollinger_bands') {
+        datasets.push(
+          { label: 'BB Upper', data: stockData.data.map(item => item.technical_indicators?.bb_upper), borderColor: 'rgba(100, 100, 100, 0.5)', borderDash: [5, 5], borderWidth: 1, pointRadius: 0, yAxisID: 'y', fill: false },
+          { label: 'BB Lower', data: stockData.data.map(item => item.technical_indicators?.bb_lower), borderColor: 'rgba(100, 100, 100, 0.5)', borderDash: [5, 5], borderWidth: 1, pointRadius: 0, yAxisID: 'y', fill: false }
+        );
+      }
+    });
 
     return { labels, datasets };
   };
 
-  const chartOptions = {
+  const mainChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
+    interaction: {
+      mode: 'index',
+      intersect: false,
+    },
     plugins: {
-      legend: {
-        position: 'top',
-      },
-      title: {
-        display: true,
-        text: `${formData.ticker} Stock Price Analysis`
-      },
+      legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 6 } },
+      title: { display: true, text: `${formData.ticker} Price Chart` },
     },
     scales: {
       y: {
-        beginAtZero: false,
-      },
+        type: 'linear',
+        display: true,
+        position: 'left',
+        title: { display: true, text: 'Price' }
+      }
     },
   };
+
+  const getSubchartData = (type) => {
+    if (!stockData || !stockData.data) return null;
+    const labels = stockData.data.map(item => formatDate(item.date, { month: 'short', day: 'numeric' }));
+    
+    if (type === 'rsi') {
+      return {
+        labels,
+        datasets: [{ label: 'RSI', data: stockData.data.map(item => item.technical_indicators?.rsi), borderColor: 'rgb(255, 99, 132)', borderWidth: 1.5, pointRadius: 0 }]
+      };
+    }
+    if (type === 'stochastic') {
+      return {
+        labels,
+        datasets: [
+          { label: 'Stoch %K', data: stockData.data.map(item => item.technical_indicators?.stoch_k), borderColor: 'rgb(54, 162, 235)', borderWidth: 1.5, pointRadius: 0 },
+          { label: 'Stoch %D', data: stockData.data.map(item => item.technical_indicators?.stoch_d), borderColor: 'rgb(255, 159, 64)', borderWidth: 1.5, borderDash: [2, 2], pointRadius: 0 }
+        ]
+      };
+    }
+    if (type === 'macd') {
+      return {
+        labels,
+        datasets: [
+          { label: 'MACD Line', data: stockData.data.map(item => item.technical_indicators?.macd_line), borderColor: 'rgb(75, 192, 192)', borderWidth: 1.5, pointRadius: 0 },
+          { label: 'MACD Signal', data: stockData.data.map(item => item.technical_indicators?.macd_signal), borderColor: 'rgb(255, 99, 132)', borderWidth: 1.5, borderDash: [5, 5], pointRadius: 0 },
+          { label: 'MACD Hist', type: 'bar', data: stockData.data.map(item => item.technical_indicators?.macd_histogram), backgroundColor: 'rgba(153, 102, 255, 0.5)' }
+        ]
+      };
+    }
+    return null;
+  };
+
+  const getSubchartOptions = (type, title) => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 6 } }, title: { display: true, text: title } },
+    scales: {
+      y: { type: 'linear', display: true, position: 'right', ...(type !== 'macd' ? { min: 0, max: 100 } : {}), title: { display: true, text: title } }
+    }
+  });
 
   return (
     <div className="stock-analysis">
@@ -219,9 +293,33 @@ const StockAnalysis = () => {
               <h2 className="card-title">📈 Price Chart</h2>
             </div>
             <div className="chart-container">
-              <Line data={prepareChartData()} options={chartOptions} />
+              <Line data={prepareMainChartData()} options={mainChartOptions} />
             </div>
           </div>
+          
+          {formData.indicators.includes('rsi') && (
+            <div className="card" style={{ marginTop: '20px' }}>
+              <div className="chart-container" style={{ height: '300px' }}>
+                <Line data={getSubchartData('rsi')} options={getSubchartOptions('rsi', 'Relative Strength Index (RSI)')} />
+              </div>
+            </div>
+          )}
+
+          {formData.indicators.includes('macd') && (
+            <div className="card" style={{ marginTop: '20px' }}>
+              <div className="chart-container" style={{ height: '300px' }}>
+                <Line data={getSubchartData('macd')} options={getSubchartOptions('macd', 'MACD')} />
+              </div>
+            </div>
+          )}
+
+          {formData.indicators.includes('stochastic') && (
+            <div className="card" style={{ marginTop: '20px' }}>
+              <div className="chart-container" style={{ height: '300px' }}>
+                <Line data={getSubchartData('stochastic')} options={getSubchartOptions('stochastic', 'Stochastic Oscillator')} />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-2">
             <div className="card">
@@ -277,7 +375,7 @@ const StockAnalysis = () => {
         </>
       )}
 
-      <style jsx>{`
+      <style>{`
         .indicators-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

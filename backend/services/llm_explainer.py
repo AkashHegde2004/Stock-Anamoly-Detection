@@ -10,6 +10,7 @@ import pandas as pd
 from typing import Dict, List, Optional
 import logging
 from datetime import datetime
+import requests
 
 from schemas.stock_schemas import Anomaly, PredictionPoint, RiskMetrics, LLMInsightResponse
 
@@ -417,6 +418,156 @@ Use simple language and avoid jargon.
         except Exception as e:
             logger.error(f"Error explaining risk metrics: {str(e)}")
             return "Unable to explain risk metrics at this time."
+
+    def generate_groq_risk_report(self, ticker: str, risk_metrics: Dict, risk_interpretation: Dict = None) -> Dict[str, str]:
+        """
+        Generate a detailed and highly structured risk analysis report using Groq API (via HTTP).
+        """
+        GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+        GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+        
+        try:
+            volatility = (risk_metrics.get('volatility') or 0) * 100
+            max_drawdown = (risk_metrics.get('max_drawdown') or 0) * 100
+            sharpe_ratio = risk_metrics.get('sharpe_ratio') or 0
+            var_95 = (risk_metrics.get('var_95') or 0) * 100
+            sortino_ratio = risk_metrics.get('sortino_ratio') or 0
+
+            prompt = f"""Generate a comprehensive risk analysis report for {ticker} based on these metrics:
+- Annualized Volatility: {volatility:.2f}%
+- Maximum Drawdown: {max_drawdown:.2f}%
+- Sharpe Ratio: {sharpe_ratio:.3f}
+- Value at Risk (95%): {var_95:.2f}%
+- Sortino Ratio: {sortino_ratio:.3f}
+
+Return a JSON object with exactly these 5 keys and detailed paragraph values:
+- executive_summary: 3-4 sentence professional overview of the overall risk profile
+- market_implications: 3-4 sentences on how this stock's risk metrics compare to Indian market norms
+- technical_perspective: 3-4 sentences on what volatility and VaR imply for position sizing
+- drawdown_analysis: 2-3 sentences on maximum drawdown and downside protection
+- strategic_recommendation: 3-4 sentences with professional risk-based recommendation (educational only)"""
+
+            headers = {
+                "Authorization": f"Bearer {GROQ_API_KEY}",
+                "Content-Type": "application/json"
+            }
+            payload = {
+                "model": "llama-3.3-70b-versatile",
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are an expert financial risk analyst. Always respond with valid JSON only. No markdown, no code blocks, no extra text — just the raw JSON object."
+                    },
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.3,
+                "response_format": {"type": "json_object"}
+            }
+
+            resp = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"].strip()
+            
+            # Robust JSON extraction
+            start = content.find('{')
+            end = content.rfind('}') + 1
+            if start != -1 and end > start:
+                return json.loads(content[start:end])
+            return json.loads(content)
+            
+        except Exception as e:
+            logger.error(f"Error generating Groq risk report: {str(e)}")
+            return {
+                "executive_summary": f"Groq API error: {str(e)}",
+                "market_implications": "API call failed. Please check API key and connectivity.",
+                "technical_perspective": "Data unavailable.",
+                "drawdown_analysis": "Data unavailable.",
+                "strategic_recommendation": "Please retry. This is for educational purposes only."
+            }
+    
+    def generate_risk_insights(
+        self, 
+        ticker: str, 
+        risk_metrics: Dict,
+        risk_interpretation: Dict = None
+    ) -> Dict[str, str]:
+        """
+        Generate comprehensive risk insights for the risk analysis page
+        """
+        if not self.enabled:
+            return self._generate_fallback_risk_insights()
+        
+        try:
+            # Extract key metrics
+            volatility = risk_metrics.get('volatility', 0) * 100
+            max_drawdown = risk_metrics.get('max_drawdown', 0) * 100
+            sharpe_ratio = risk_metrics.get('sharpe_ratio', 0)
+            var_95 = risk_metrics.get('var_95', 0) * 100
+            sortino_ratio = risk_metrics.get('sortino_ratio', 0)
+            
+            prompt = f"""
+            As a financial analyst, provide comprehensive risk insights for {ticker} based on these metrics:
+            
+            Risk Metrics:
+            - Annualized Volatility: {volatility:.2f}%
+            - Maximum Drawdown: {max_drawdown:.2f}%
+            - Sharpe Ratio: {sharpe_ratio:.3f}
+            - Value at Risk (95%): {var_95:.2f}%
+            - Sortino Ratio: {sortino_ratio:.3f}
+            
+            Provide insights in this JSON format:
+            {{
+                "risk_analysis": "Detailed risk assessment and what these metrics mean",
+                "future_outlook": "Investment outlook and potential scenarios",
+                "investment_action": "BUY/HOLD/SELL recommendation",
+                "anomaly_summary": "Key risk factors and considerations",
+                "confidence_level": 85
+            }}
+            
+            Make the analysis professional but accessible to retail investors.
+            """
+            
+            response = self.model.generate_content(prompt)
+            return self._parse_risk_insights_response(response.text)
+            
+        except Exception as e:
+            logger.error(f"Error generating risk insights: {str(e)}")
+            return self._generate_fallback_risk_insights()
+
+    def _parse_risk_insights_response(self, response_text: str) -> Dict[str, str]:
+        """Parse LLM response for risk insights"""
+        try:
+            # Try to extract JSON from response
+            start_idx = response_text.find('{')
+            end_idx = response_text.rfind('}') + 1
+            
+            if start_idx != -1 and end_idx != -1:
+                json_str = response_text[start_idx:end_idx]
+                return json.loads(json_str)
+            else:
+                # Fallback parsing
+                return {
+                    "risk_analysis": response_text[:200] + "..." if len(response_text) > 200 else response_text,
+                    "future_outlook": "Market conditions suggest careful monitoring of this position.",
+                    "investment_action": "HOLD",
+                    "anomaly_summary": "Consider your risk tolerance before making investment decisions.",
+                    "confidence_level": 75
+                }
+                
+        except Exception as e:
+            logger.error(f"Error parsing risk insights response: {str(e)}")
+            return self._generate_fallback_risk_insights()
+
+    def _generate_fallback_risk_insights(self) -> Dict[str, str]:
+        """Generate fallback risk insights when LLM fails"""
+        return {
+            "risk_analysis": "Risk analysis is currently unavailable. Please review the quantitative metrics above for investment guidance.",
+            "future_outlook": "Market conditions are subject to change. Consider consulting with a financial advisor for personalized advice.",
+            "investment_action": "HOLD",
+            "anomaly_summary": "Monitor market conditions and company fundamentals before making investment decisions.",
+            "confidence_level": 50
+        }
     
     async def analyze_predictions(
         self, 

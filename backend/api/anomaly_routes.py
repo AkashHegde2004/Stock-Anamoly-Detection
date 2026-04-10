@@ -6,6 +6,7 @@ Handles hybrid anomaly detection and analysis
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import List, Dict, Optional
 import pandas as pd
+import numpy as np
 from datetime import datetime
 import logging
 
@@ -69,17 +70,17 @@ async def detect_anomalies(
         
         if detector_key not in detector_cache:
             logger.info("Training new hybrid anomaly detector...")
-            detector = HybridAnomalyDetector()
+            anomaly_detector = HybridAnomalyDetector()
             
             # Train the detector
-            training_results = detector.train(
+            training_results = anomaly_detector.train(
                 df_with_indicators,
                 lstm_epochs=30,  # Reduced for faster training
                 lstm_batch_size=16
             )
             
             detector_cache[detector_key] = {
-                'detector': detector,
+                'detector': anomaly_detector,
                 'training_results': training_results,
                 'trained_on': datetime.now()
             }
@@ -92,30 +93,49 @@ async def detect_anomalies(
         
         else:
             logger.info("Using cached anomaly detector")
-            detector = detector_cache[detector_key]['detector']
+            anomaly_detector = detector_cache[detector_key]['detector']
         
         # Detect anomalies
-        anomalies = detector.detect_anomalies(
+        anomalies = anomaly_detector.detect_anomalies(
             df_with_indicators,
             sensitivity=request.sensitivity,
             methods=request.methods
         )
         
         # Generate detection summary
-        detection_summary = detector.get_detection_summary(anomalies)
+        detection_summary = anomaly_detector.get_detection_summary(anomalies)
         
+        # Helper to safely convert float values — returns None for NaN/Infinity
+        def safe_float(val):
+            try:
+                f = float(val)
+                if pd.isna(f) or not np.isfinite(f):
+                    return None
+                return f
+            except (TypeError, ValueError):
+                return None
+
         # Prepare historical data for chart
         historical_data = []
         for idx, row in df.iterrows():
             historical_data.append({
                 'date': idx.strftime('%Y-%m-%d'),
-                'open': float(row['Open']) if pd.notna(row['Open']) else None,
-                'high': float(row['High']) if pd.notna(row['High']) else None,
-                'low': float(row['Low']) if pd.notna(row['Low']) else None,
-                'close': float(row['Close']) if pd.notna(row['Close']) else None,
-                'volume': int(row['Volume']) if pd.notna(row['Volume']) else None
+                'open': safe_float(row.get('Open')),
+                'high': safe_float(row.get('High')),
+                'low': safe_float(row.get('Low')),
+                'close': safe_float(row.get('Close')),
+                'volume': int(row['Volume']) if pd.notna(row.get('Volume')) else None
             })
         
+        # Sanitize anomalies
+        for anomaly in anomalies:
+            anomaly.severity_score = safe_float(anomaly.severity_score)
+            anomaly.confidence = safe_float(anomaly.confidence)
+            if anomaly.supporting_indicators:
+                for k, v in anomaly.supporting_indicators.items():
+                    if isinstance(v, (float, int, np.floating, np.integer)):
+                        anomaly.supporting_indicators[k] = safe_float(v)
+
         response = AnomalyDetectionResponse(
             ticker=request.ticker,
             total_anomalies=len(anomalies),

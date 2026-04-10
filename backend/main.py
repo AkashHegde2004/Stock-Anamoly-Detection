@@ -23,7 +23,7 @@ load_dotenv()
 # Import route modules
 from api.stock_routes import router as stock_router
 from api.anomaly_routes import router as anomaly_router
-from api.prediction_routes_simple import router as prediction_router
+from api.prediction_routes import router as prediction_router
 from api.llm_routes import router as llm_router
 from api.risk_routes import router as risk_router
 

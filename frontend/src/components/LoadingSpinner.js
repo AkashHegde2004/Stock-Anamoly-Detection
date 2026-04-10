@@ -12,7 +12,7 @@ const LoadingSpinner = ({ message = 'Loading...', size = 'medium' }) => {
       <div className={`spinner ${sizeClasses[size]}`}></div>
       {message && <p className="loading-message">{message}</p>}
       
-      <style jsx>{`
+      <style>{`
         .loading-container {
           display: flex;
           flex-direction: column;

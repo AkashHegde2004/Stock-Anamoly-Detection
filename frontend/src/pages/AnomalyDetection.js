@@ -471,7 +471,7 @@ const AnomalyDetection = () => {
         </>
       )}
 
-      <style jsx>{`
+      <style>{`
         .chart-container {
           height: 400px;
           margin: 1rem 0;

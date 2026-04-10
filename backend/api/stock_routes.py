@@ -99,10 +99,17 @@ async def get_stock_data(request: StockDataRequest):
     try:
         logger.info(f"Fetching data for {request.ticker} from {request.start_date} to {request.end_date}")
         
+        from datetime import timedelta
+        import pandas as pd
+        
+        # Add 300 days padding to calculation start date so that long-term indicators (like SMA 200) 
+        # have enough historical context to render beginning from the user's requested start date.
+        fetch_start_date = request.start_date - timedelta(days=300)
+        
         # Fetch stock data
         df = data_fetcher.fetch_stock_data(
             ticker=request.ticker,
-            start_date=datetime.combine(request.start_date, datetime.min.time()),
+            start_date=datetime.combine(fetch_start_date, datetime.min.time()),
             end_date=datetime.combine(request.end_date, datetime.min.time())
         )
         
@@ -116,7 +123,26 @@ async def get_stock_data(request: StockDataRequest):
         if request.indicators:
             indicator_names = [indicator.value for indicator in request.indicators]
             df = technical_service.calculate_indicators(df, indicator_names)
+            
+        # Crop the dataframe back strictly to the user-requested date window
+        df = df[df.index >= pd.Timestamp(request.start_date)]
         
+        if df.empty:
+            raise HTTPException(
+                status_code=404, 
+                detail=f"No data found within strictly requested requested date range {request.ticker}"
+            )
+        
+        # Helper to safely convert float values — returns None for NaN/Infinity
+        def safe_float(val):
+            try:
+                f = float(val)
+                if pd.isna(f) or not np.isfinite(f):
+                    return None
+                return f
+            except (TypeError, ValueError):
+                return None
+
         # Convert to response format
         data_points = []
         for index, row in df.iterrows():
@@ -128,30 +154,29 @@ async def get_stock_data(request: StockDataRequest):
                     
                     # Handle multi-component indicators
                     if indicator_name == 'macd':
-                        if 'macd_line' in df.columns:
-                            tech_indicators['macd_line'] = float(row.get('macd_line', 0))
-                        if 'macd_signal' in df.columns:
-                            tech_indicators['macd_signal'] = float(row.get('macd_signal', 0))
-                        if 'macd_histogram' in df.columns:
-                            tech_indicators['macd_histogram'] = float(row.get('macd_histogram', 0))
+                        for key in ['macd_line', 'macd_signal', 'macd_histogram']:
+                            if key in df.columns:
+                                v = safe_float(row.get(key))
+                                if v is not None:
+                                    tech_indicators[key] = v
                     elif indicator_name == 'bollinger_bands':
-                        if 'bb_upper' in df.columns:
-                            tech_indicators['bb_upper'] = float(row.get('bb_upper', 0))
-                        if 'bb_middle' in df.columns:
-                            tech_indicators['bb_middle'] = float(row.get('bb_middle', 0))
-                        if 'bb_lower' in df.columns:
-                            tech_indicators['bb_lower'] = float(row.get('bb_lower', 0))
+                        for key in ['bb_upper', 'bb_middle', 'bb_lower']:
+                            if key in df.columns:
+                                v = safe_float(row.get(key))
+                                if v is not None:
+                                    tech_indicators[key] = v
                     elif indicator_name == 'stochastic':
-                        if 'stoch_k' in df.columns:
-                            tech_indicators['stoch_k'] = float(row.get('stoch_k', 0))
-                        if 'stoch_d' in df.columns:
-                            tech_indicators['stoch_d'] = float(row.get('stoch_d', 0))
+                        for key in ['stoch_k', 'stoch_d']:
+                            if key in df.columns:
+                                v = safe_float(row.get(key))
+                                if v is not None:
+                                    tech_indicators[key] = v
                     else:
                         # Single value indicators
                         if indicator_name in df.columns:
-                            value = row.get(indicator_name)
-                            if pd.notna(value) and np.isfinite(value):
-                                tech_indicators[indicator_name] = float(value)
+                            v = safe_float(row.get(indicator_name))
+                            if v is not None:
+                                tech_indicators[indicator_name] = v
             
             data_point = StockDataPoint(
                 date=index.to_pydatetime(),
@@ -213,19 +238,25 @@ async def get_technical_analysis(
     and trend analysis based on multiple timeframes.
     """
     try:
+        from datetime import timedelta
+        import pandas as pd
+        
+        # Extend lookback period to allow 200-day rolling indicators to render fully
+        fetch_start_date = start_date - timedelta(days=300)
+        
         # Fetch stock data
         df = data_fetcher.fetch_stock_data(
             ticker=ticker,
-            start_date=datetime.combine(start_date, datetime.min.time()),
+            start_date=datetime.combine(fetch_start_date, datetime.min.time()),
             end_date=datetime.combine(end_date, datetime.min.time())
         )
         
         if df is None or df.empty:
             raise HTTPException(
                 status_code=404,
-                detail=f"No data found for {ticker} in the specified date range"
+                detail=f"No data found for {ticker}"
             )
-        
+            
         # Calculate all requested indicators
         indicator_names = [indicator.value for indicator in indicators] if indicators else []
         
@@ -235,19 +266,30 @@ async def get_technical_analysis(
         
         df_with_indicators = technical_service.calculate_indicators(df, all_indicators)
         
-        # Get latest indicator values
-        latest_values = technical_service.get_latest_indicator_values(df_with_indicators, all_indicators)
+        # Crop back to user's precise requested timeframe
+        target_start = pd.Timestamp(start_date)
+        df_requested = df[df.index >= target_start]
+        df_with_indicators_requested = df_with_indicators[df_with_indicators.index >= target_start]
+        
+        if df_requested.empty:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No data found for {ticker} within the strictly requested date range"
+            )
+        
+        # Get latest indicator values using the latest date overall
+        latest_values = technical_service.get_latest_indicator_values(df_with_indicators_requested, all_indicators)
         
         # Get trend analysis
-        trend_analysis = technical_service.get_trend_analysis(df_with_indicators)
+        trend_analysis = technical_service.get_trend_analysis(df_with_indicators_requested)
         
-        # Calculate price statistics
+        # Calculate price statistics using cropped frame
         price_stats = {
-            "current_price": float(df['Close'].iloc[-1]),
-            "price_change_1d": float((df['Close'].iloc[-1] - df['Close'].iloc[-2]) / df['Close'].iloc[-2] * 100) if len(df) > 1 else 0.0,
-            "price_change_5d": float((df['Close'].iloc[-1] - df['Close'].iloc[-6]) / df['Close'].iloc[-6] * 100) if len(df) > 5 else 0.0,
-            "price_change_20d": float((df['Close'].iloc[-1] - df['Close'].iloc[-21]) / df['Close'].iloc[-21] * 100) if len(df) > 20 else 0.0,
-            "volatility_20d": float(df['Close'].pct_change().rolling(20).std().iloc[-1] * 100) if len(df) > 20 else 0.0
+            "current_price": float(df_requested['Close'].iloc[-1]),
+            "price_change_1d": float((df_requested['Close'].iloc[-1] - df_requested['Close'].iloc[-2]) / df_requested['Close'].iloc[-2] * 100) if len(df_requested) > 1 else 0.0,
+            "price_change_5d": float((df_requested['Close'].iloc[-1] - df_requested['Close'].iloc[-6]) / df_requested['Close'].iloc[-6] * 100) if len(df_requested) > 5 else 0.0,
+            "price_change_20d": float((df_requested['Close'].iloc[-1] - df_requested['Close'].iloc[-21]) / df_requested['Close'].iloc[-21] * 100) if len(df_requested) > 20 else 0.0,
+            "volatility_20d": float(df_requested['Close'].pct_change().rolling(20).std().iloc[-1] * 100) if len(df_requested) > 20 else 0.0
         }
         
         return {
@@ -259,7 +301,7 @@ async def get_technical_analysis(
             "data_period": {
                 "start_date": start_date.isoformat(),
                 "end_date": end_date.isoformat(),
-                "total_days": len(df)
+                "total_days": len(df_requested)
             }
         }
         

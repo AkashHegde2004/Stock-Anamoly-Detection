@@ -78,7 +78,7 @@ const RiskAnalysis = () => {
     try {
       setLlmLoading(true);
       
-      const response = await axios.post('/api/llm/risk-insights', {
+      const response = await axios.post('/api/risk/llm-insights', {
         ticker: formData.ticker,
         risk_data: riskData
       });
@@ -91,6 +91,27 @@ const RiskAnalysis = () => {
       toast.error(formatErrorMessage(error));
     } finally {
       setLlmLoading(false);
+    }
+  };
+
+  const handleDownloadPDF = async () => {
+    const element = document.getElementById('ai-report-content');
+    if (!element) return;
+    
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+      
+      const canvas = await html2canvas(element, { scale: 2, useCORS: true });
+      const imgData = canvas.toDataURL('image/jpeg', 0.98);
+      const pdf = new jsPDF({ unit: 'in', format: 'letter', orientation: 'portrait' });
+      const imgWidth = 8.5;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, imgHeight);
+      pdf.save(`Risk_Report_${formData.ticker}.pdf`);
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      toast.error('PDF export failed. Please try again.');
     }
   };
 
@@ -340,48 +361,83 @@ const RiskAnalysis = () => {
       )}
 
       {llmInsights && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">🤖 AI Risk Assessment</h3>
+        <div className="card" id="ai-report-content" style={{ padding: '2rem', backgroundColor: '#fff', border: '1px solid #e2e8f0' }}>
+          <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #f7fafc', paddingBottom: '1rem', marginBottom: '2rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <h3 className="card-title" style={{ fontSize: '1.75rem', color: '#1a202c', margin: 0 }}>📊 Comprehensive Risk Assessment</h3>
+              <span style={{ color: '#718096', fontSize: '0.9rem', marginTop: '0.25rem' }}>Built with Groq AI • Ticker: {llmInsights.ticker || formData.ticker}</span>
+            </div>
+            
+            <button 
+              onClick={handleDownloadPDF} 
+              className="btn btn-primary"
+              style={{ padding: '0.5rem 1rem', backgroundColor: '#e2e8f0', color: '#2d3748', border: '1px solid #cbd5e0', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              Download PDF
+            </button>
           </div>
-          <div className="llm-insights">
-            <div className="insight-section">
-              <h4>Risk Summary</h4>
-              <p>{llmInsights.risk_analysis}</p>
-            </div>
-            
-            <div className="insight-section">
-              <h4>Investment Outlook</h4>
-              <p>{llmInsights.future_outlook}</p>
-            </div>
-            
-            <div className="insight-section">
-              <h4>Recommendation</h4>
-              <div className={`recommendation ${llmInsights.investment_action?.toLowerCase()}`}>
-                <strong>{llmInsights.investment_action}</strong>
+
+          <div className="llm-insights" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+            {llmInsights.insights?.executive_summary && (
+              <div className="insight-section">
+                <h4 style={{ color: '#2b6cb0', fontSize: '1.25rem', marginBottom: '0.75rem', borderBottom: '1px solid #edf2f7', paddingBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>📋</span> Executive Summary
+                </h4>
+                <p style={{ lineHeight: '1.7', color: '#4a5568', fontSize: '1.05rem' }}>
+                  {llmInsights.insights.executive_summary}
+                </p>
               </div>
-              <p className="recommendation-reason">
-                {llmInsights.anomaly_summary}
-              </p>
-            </div>
+            )}
             
-            <div className="insight-section">
-              <h4>Confidence Level</h4>
-              <div className="confidence-bar">
-                <div 
-                  className="confidence-fill" 
-                  style={{ width: `${llmInsights.confidence_level || 75}%` }}
-                ></div>
+            {llmInsights.insights?.market_implications && (
+              <div className="insight-section">
+                <h4 style={{ color: '#2b6cb0', fontSize: '1.25rem', marginBottom: '0.75rem', borderBottom: '1px solid #edf2f7', paddingBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>🌍</span> Market Implications
+                </h4>
+                <p style={{ lineHeight: '1.7', color: '#4a5568', fontSize: '1.05rem' }}>
+                  {llmInsights.insights.market_implications}
+                </p>
               </div>
-              <span className="confidence-text">
-                {llmInsights.confidence_level || 75}% Confidence
-              </span>
-            </div>
+            )}
+            
+            {llmInsights.insights?.technical_perspective && (
+              <div className="insight-section">
+                <h4 style={{ color: '#2b6cb0', fontSize: '1.25rem', marginBottom: '0.75rem', borderBottom: '1px solid #edf2f7', paddingBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>📈</span> Technical Perspective
+                </h4>
+                <p style={{ lineHeight: '1.7', color: '#4a5568', fontSize: '1.05rem' }}>
+                  {llmInsights.insights.technical_perspective}
+                </p>
+              </div>
+            )}
+
+            {llmInsights.insights?.drawdown_analysis && (
+              <div className="insight-section">
+                <h4 style={{ color: '#2b6cb0', fontSize: '1.25rem', marginBottom: '0.75rem', borderBottom: '1px solid #edf2f7', paddingBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>📉</span> Drawdown Analysis
+                </h4>
+                <p style={{ lineHeight: '1.7', color: '#4a5568', fontSize: '1.05rem' }}>
+                  {llmInsights.insights.drawdown_analysis}
+                </p>
+              </div>
+            )}
+            
+            {llmInsights.insights?.strategic_recommendation && (
+              <div className="insight-section" style={{ backgroundColor: '#ebf8ff', padding: '1.5rem', borderRadius: '8px', borderLeft: '4px solid #3182ce', marginTop: '1rem' }}>
+                <h4 style={{ color: '#2b6cb0', fontSize: '1.25rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>🎯</span> Strategic Recommendation
+                </h4>
+                <p style={{ lineHeight: '1.7', color: '#2c5282', fontWeight: '500', fontSize: '1.1rem', margin: 0 }}>
+                  {llmInsights.insights.strategic_recommendation}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      <style jsx>{`
+      <style>{`
         .metric-card {
           text-align: center;
           padding: 1.5rem;
