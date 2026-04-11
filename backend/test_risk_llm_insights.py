@@ -35,12 +35,12 @@ def test_risk_llm_insights_api():
         )
         
         if risk_response.status_code != 200:
-            print(f"❌ Failed to get risk analysis: {risk_response.status_code}")
+            print(f"[ERROR] Failed to get risk analysis: {risk_response.status_code}")
             print(f"Error: {risk_response.text}")
             return
         
         risk_data = risk_response.json()
-        print(f"✅ Got risk analysis data")
+        print(f"[OK] Got risk analysis data")
         
         # Now test LLM insights
         llm_request = {
@@ -60,7 +60,7 @@ def test_risk_llm_insights_api():
         
         if llm_response.status_code == 200:
             data = llm_response.json()
-            print("✅ SUCCESS!")
+            print("[OK] SUCCESS!")
             print(f"Ticker: {data.get('ticker', 'N/A')}")
             print(f"Generated at: {data.get('generated_at', 'N/A')}")
             
@@ -72,16 +72,15 @@ def test_risk_llm_insights_api():
                 print(f"Investment Action: {insights.get('investment_action', 'N/A')}")
                 print(f"Confidence Level: {insights.get('confidence_level', 'N/A')}%")
             else:
-                print("⚠️ No insights in response")
+                print("[WARN] No insights in response")
             
         else:
-            print("❌ FAILED!")
-            print(f"Error: {llm_response.text}")
+            print("[FAILED] ERROR: {llm_response.text}")
             
     except requests.exceptions.RequestException as e:
-        print(f"❌ REQUEST FAILED: {e}")
+        print(f"[ERROR] REQUEST FAILED: {e}")
     except Exception as e:
-        print(f"❌ ERROR: {e}")
+        print(f"[ERROR] ERROR: {e}")
 
 if __name__ == "__main__":
     test_risk_llm_insights_api()

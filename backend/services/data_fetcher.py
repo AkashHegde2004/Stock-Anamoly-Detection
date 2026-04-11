@@ -37,7 +37,7 @@ class StockDataFetcher:
         self.retry_delay = 1  # seconds
         
         # Get API keys from environment
-        self.api_key = os.getenv('TWELVEDATA_API_KEY', '5df5d0526ae04a18b9ab3b657db943d2')
+        self.api_key = os.getenv('TWELVEDATA_API_KEY')
         self.alpha_vantage_key = os.getenv('ALPHA_VANTAGE_API_KEY')
         self.finnhub_key = os.getenv('FINNHUB_API_KEY')
         

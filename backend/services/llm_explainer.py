@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 import logging
 from datetime import datetime
 import requests
+from groq import Groq
 
 from schemas.stock_schemas import Anomaly, PredictionPoint, RiskMetrics, LLMInsightResponse
 
@@ -28,27 +29,49 @@ class LLMExplainerService:
     - Structured JSON output for consistent UI integration
     """
     
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, gemini_api_key: Optional[str] = None, groq_api_key: Optional[str] = None):
         """
-        Initialize LLM service with Gemini API
+        Initialize LLM service with Gemini and Groq APIs
         
         Args:
-            api_key: Google Gemini API key (if None, reads from environment)
+            gemini_api_key: Google Gemini API key
+            groq_api_key: Groq API key
         """
-        self.api_key = api_key or os.getenv('GEMINI_API_KEY')
-        
-        if not self.api_key:
-            logger.warning("No Gemini API key provided. LLM features will be disabled.")
-            self.enabled = False
+        # 1. Initialize Gemini
+        self.gemini_api_key = gemini_api_key or os.getenv('GEMINI_API_KEY')
+        if not self.gemini_api_key:
+            logger.warning("No Gemini API key provided. Gemini features will be disabled.")
+            self.gemini_enabled = False
+            self.model = None
         else:
             try:
-                genai.configure(api_key=self.api_key)
+                genai.configure(api_key=self.gemini_api_key)
                 self.model = genai.GenerativeModel('gemini-pro')
-                self.enabled = True
+                self.gemini_enabled = True
                 logger.info("Gemini API initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize Gemini API: {str(e)}")
-                self.enabled = False
+                self.gemini_enabled = False
+                self.model = None
+        
+        # 2. Initialize Groq
+        self.groq_api_key = groq_api_key or os.getenv('GROQ_API_KEY')
+        if not self.groq_api_key:
+            logger.warning("No Groq API key provided. Groq features will be disabled.")
+            self.groq_enabled = False
+            self.groq_client = None
+        else:
+            try:
+                self.groq_client = Groq(api_key=self.groq_api_key)
+                self.groq_enabled = True
+                logger.info("Groq API initialized successfully")
+            except Exception as e:
+                logger.error(f"Failed to initialize Groq API: {str(e)}")
+                self.groq_enabled = False
+                self.groq_client = None
+        
+        # Overall service status
+        self.enabled = self.gemini_enabled or self.groq_enabled
     
     async def generate_comprehensive_insights(
         self,
@@ -421,10 +444,16 @@ Use simple language and avoid jargon.
 
     def generate_groq_risk_report(self, ticker: str, risk_metrics: Dict, risk_interpretation: Dict = None) -> Dict[str, str]:
         """
-        Generate a detailed and highly structured risk analysis report using Groq API (via HTTP).
+        Generate a detailed and highly structured risk analysis report using Groq API library.
         """
-        GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-        GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+        if not self.groq_enabled or not self.groq_client:
+            return {
+                "executive_summary": "Groq API service is not enabled. Please check your API key.",
+                "market_implications": "Service unavailable.",
+                "technical_perspective": "Data unavailable.",
+                "drawdown_analysis": "Data unavailable.",
+                "strategic_recommendation": "Please provide a valid GROQ_API_KEY in the .env file."
+            }
         
         try:
             volatility = (risk_metrics.get('volatility') or 0) * 100
@@ -447,27 +476,22 @@ Return a JSON object with exactly these 5 keys and detailed paragraph values:
 - drawdown_analysis: 2-3 sentences on maximum drawdown and downside protection
 - strategic_recommendation: 3-4 sentences with professional risk-based recommendation (educational only)"""
 
-            headers = {
-                "Authorization": f"Bearer {GROQ_API_KEY}",
-                "Content-Type": "application/json"
-            }
-            payload = {
-                "model": "llama-3.3-70b-versatile",
-                "messages": [
+            logger.info(f"Generating Groq risk report for {ticker} using llama-3.3-70b-versatile")
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[
                     {
                         "role": "system",
                         "content": "You are an expert financial risk analyst. Always respond with valid JSON only. No markdown, no code blocks, no extra text — just the raw JSON object."
                     },
                     {"role": "user", "content": prompt}
                 ],
-                "temperature": 0.3,
-                "response_format": {"type": "json_object"}
-            }
+                temperature=0.3,
+                response_format={"type": "json_object"}
+            )
 
-            resp = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=30)
-            resp.raise_for_status()
-            data = resp.json()
-            content = data["choices"][0]["message"]["content"].strip()
+            content = completion.choices[0].message.content.strip()
             
             # Robust JSON extraction
             start = content.find('{')
@@ -480,10 +504,10 @@ Return a JSON object with exactly these 5 keys and detailed paragraph values:
             logger.error(f"Error generating Groq risk report: {str(e)}")
             return {
                 "executive_summary": f"Groq API error: {str(e)}",
-                "market_implications": "API call failed. Please check API key and connectivity.",
+                "market_implications": "Analysis failed due to API connection issue.",
                 "technical_perspective": "Data unavailable.",
                 "drawdown_analysis": "Data unavailable.",
-                "strategic_recommendation": "Please retry. This is for educational purposes only."
+                "strategic_recommendation": "Please check your Groq API status and retry. This is for educational purposes only."
             }
     
     def generate_risk_insights(
@@ -617,8 +641,12 @@ Keep it practical and actionable.
         """Get service status"""
         return {
             'enabled': self.enabled,
-            'api_configured': bool(self.api_key),
-            'model': 'gemini-pro' if self.enabled else None,
+            'gemini_enabled': self.gemini_enabled,
+            'groq_enabled': self.groq_enabled,
+            'gemini_configured': bool(self.gemini_api_key),
+            'groq_configured': bool(self.groq_api_key),
+            'gemini_model': 'gemini-pro' if self.gemini_enabled else None,
+            'groq_model': 'llama-3.3-70b-versatile' if self.groq_enabled else None,
             'last_check': datetime.now().isoformat()
         }
     
