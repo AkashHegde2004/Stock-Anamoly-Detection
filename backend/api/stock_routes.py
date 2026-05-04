@@ -189,11 +189,16 @@ async def get_stock_data(request: StockDataRequest):
             )
             data_points.append(data_point)
         
+        t_upper = request.ticker.upper()
+        quote_currency = (
+            "INR" if t_upper.endswith(".NS") or t_upper.endswith(".BO") else "USD"
+        )
         # Prepare metadata
         metadata = {
             "total_points": len(data_points),
             "start_date": request.start_date.isoformat(),
             "end_date": request.end_date.isoformat(),
+            "currency": quote_currency,
             "indicators_calculated": [indicator.value for indicator in request.indicators],
             "price_range": {
                 "min": float(df['Close'].min()),

@@ -97,6 +97,12 @@ async def predict_stock_price(request: PredictionRequest):
             pred.confidence_upper = safe_float(pred.confidence_upper)
         
         prediction_response.last_actual_price = safe_float(prediction_response.last_actual_price)
+
+        t_upper = request.ticker.upper()
+        quote_currency = (
+            "INR" if t_upper.endswith(".NS") or t_upper.endswith(".BO") else "USD"
+        )
+        prediction_response = prediction_response.model_copy(update={"currency": quote_currency})
         
         # Sanitize metrics
         if prediction_response.model_metrics:

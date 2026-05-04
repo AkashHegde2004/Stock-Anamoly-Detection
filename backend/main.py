@@ -14,11 +14,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import os
-from dotenv import load_dotenv
 import logging
 
-# Load environment variables
-load_dotenv()
+from env_bootstrap import load_app_environment
+
+# Load .env from cwd, repo root, and backend/ (see env_bootstrap.py)
+load_app_environment()
 
 # Import route modules
 from api.stock_routes import router as stock_router

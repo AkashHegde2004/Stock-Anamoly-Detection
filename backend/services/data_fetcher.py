@@ -304,6 +304,73 @@ class StockDataFetcher:
     def is_using_mock_data(self) -> bool:
         return self.use_mock_data
 
+    @staticmethod
+    def _hist_last_close(hist: pd.DataFrame) -> Optional[float]:
+        """Return last adjusted close as float, handling odd yfinance column shapes."""
+        if hist is None or hist.empty or 'Close' not in hist.columns:
+            return None
+        close = hist['Close']
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        try:
+            val = float(close.iloc[-1])
+            if not np.isfinite(val) or val <= 0:
+                return None
+            return val
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    @staticmethod
+    def _hist_prior_close(hist: pd.DataFrame) -> Optional[float]:
+        """Previous trading day's close from history (second-to-last row)."""
+        if hist is None or hist.empty or 'Close' not in hist.columns:
+            return None
+        close = hist['Close']
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        if len(close) < 2:
+            return None
+        try:
+            val = float(close.iloc[-2])
+            if not np.isfinite(val) or val <= 0:
+                return None
+            return val
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    @staticmethod
+    def _yf_fast_quote(yf_ticker) -> tuple:
+        """
+        Prefer Yahoo fast_info (same underlying feed as Google Finance / Yahoo quotes):
+        lastPrice ≈ latest trade; regularMarketPreviousClose for session change baseline.
+        Returns (last_price or None, previous_close or None).
+        """
+        try:
+            fi = yf_ticker.fast_info
+            if not fi:
+                return None, None
+            last = fi.get("lastPrice")
+            prev = fi.get("regularMarketPreviousClose") or fi.get("previousClose")
+            out_last = None
+            out_prev = None
+            if last is not None:
+                try:
+                    v = float(last)
+                    if np.isfinite(v) and v > 0:
+                        out_last = v
+                except (TypeError, ValueError):
+                    pass
+            if prev is not None:
+                try:
+                    v = float(prev)
+                    if np.isfinite(v) and v > 0:
+                        out_prev = v
+                except (TypeError, ValueError):
+                    pass
+            return out_last, out_prev
+        except Exception:
+            return None, None
+
     def get_stock_info(self, ticker: str) -> Dict[str, Any]:
         """
         Get basic stock information using yfinance, Finnhub, and TwelveData APIs
@@ -313,42 +380,53 @@ class StockDataFetcher:
             # 1. Try yfinance for highly accurate and live info
             logger.info(f"Fetching stock info for {ticker} using yfinance")
             yf_ticker = yf.Ticker(ticker)
-            
-            # Using history check - more reliable than info for current price
-            hist = yf_ticker.history(period="5d")
-            
-            if not hist.empty:
-                current_price = hist['Close'].iloc[-1]
-                previous_close = hist['Close'].iloc[-2] if len(hist) > 1 else current_price
-                
-                # Basic stats
-                change = current_price - previous_close
-                pct_change = (change / previous_close * 100) if previous_close != 0 else 0
-                
-                # Get more info if possible
+            fast_last, fast_prev = self._yf_fast_quote(yf_ticker)
+            # Longer window so we always have a prior session; auto_adjust for split-safe closes
+            hist = yf_ticker.history(period="10d", auto_adjust=True, actions=False)
+            hist_last = self._hist_last_close(hist)
+
+            # Prefer fast_info lastPrice (live / last trade); fall back to daily history
+            current_price = fast_last or hist_last
+            if current_price is not None:
+                full_info = {}
                 try:
-                    full_info = yf_ticker.info
-                    name = full_info.get('longName', full_info.get('shortName', ticker))
-                    currency = full_info.get('currency', 'INR' if ticker.endswith('.NS') else 'USD')
-                    exchange = full_info.get('exchange', 'NSE' if ticker.endswith('.NS') else 'Unknown')
-                except:
+                    full_info = yf_ticker.info or {}
+                except Exception:
+                    pass
+
+                previous_close = fast_prev
+                if previous_close is None:
+                    pc = full_info.get('previousClose') or full_info.get('regularMarketPreviousClose')
+                    if pc is not None:
+                        try:
+                            pc = float(pc)
+                            if np.isfinite(pc) and pc > 0:
+                                previous_close = pc
+                        except (TypeError, ValueError):
+                            pass
+                if previous_close is None:
+                    previous_close = self._hist_prior_close(hist) or current_price
+
+                change = current_price - previous_close
+                pct_change = (change / previous_close * 100) if previous_close and previous_close != 0 else 0.0
+
+                name = full_info.get('longName', full_info.get('shortName', ticker)) if full_info else ticker
+                currency = full_info.get('currency') or ('INR' if ticker.endswith('.NS') or ticker.endswith('.BO') else 'USD')
+                exchange = full_info.get('exchange') or ('NSE' if ticker.endswith('.NS') else ('BSE' if ticker.endswith('.BO') else 'Unknown'))
+                if not name:
                     name = ticker
-                    currency = 'INR' if ticker.endswith('.NS') else 'USD'
-                    exchange = 'NSE' if ticker.endswith('.NS') else 'Unknown'
 
                 return {
                     'symbol': ticker,
                     'name': name,
                     'exchange': exchange,
                     'currency': currency,
-                    'current_price': float(current_price),
-                    'previous_close': float(previous_close),
-                    'change': float(change),
-                    'percent_change': float(pct_change)
+                    'current_price': round(float(current_price), 2),
+                    'previous_close': round(float(previous_close), 2),
+                    'change': round(float(change), 4),
+                    'percent_change': round(float(pct_change), 4),
+                    'quote_source': 'yfinance_fast_info' if fast_last else 'yfinance_history',
                 }
-        except Exception as e:
-            logger.warning(f"yfinance failed to fetch stock info for {ticker}: {str(e)}")
-                
         except Exception as e:
             logger.warning(f"yfinance failed to fetch stock info for {ticker}: {str(e)}")
 

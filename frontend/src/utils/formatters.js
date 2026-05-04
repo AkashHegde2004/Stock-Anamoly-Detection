@@ -1,7 +1,7 @@
 // Utility functions for formatting data
 
 /**
- * Format currency values
+ * Format currency values (legacy: prefix string, default INR rupee symbol)
  */
 export const formatCurrency = (value, currency = '₹') => {
   if (value === null || value === undefined) return 'N/A';
@@ -9,6 +9,26 @@ export const formatCurrency = (value, currency = '₹') => {
     minimumFractionDigits: 2, 
     maximumFractionDigits: 2 
   })}`;
+};
+
+/**
+ * Format money using ISO 4217 codes so USD/NSE prices display with the correct symbol.
+ */
+export const formatMoney = (value, currencyCode = 'INR') => {
+  if (value === null || value === undefined) return 'N/A';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 'N/A';
+  const code = (currencyCode || 'INR').toUpperCase();
+  try {
+    return new Intl.NumberFormat(code === 'USD' ? 'en-US' : 'en-IN', {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(num);
+  } catch {
+    return formatCurrency(num, code === 'USD' ? '$' : '₹');
+  }
 };
 
 /**

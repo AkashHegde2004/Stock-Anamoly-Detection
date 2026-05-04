@@ -15,7 +15,7 @@ import {
   Filler
 } from 'chart.js';
 import { TECHNICAL_INDICATORS, DEFAULT_STOCKS } from '../config/api';
-import { formatCurrency, formatLargeNumber, formatDate, formatErrorMessage, getDefaultDateRange } from '../utils/formatters';
+import { formatMoney, formatLargeNumber, formatDate, formatErrorMessage, getDefaultDateRange } from '../utils/formatters';
 
 ChartJS.register(
   CategoryScale,
@@ -40,6 +40,10 @@ const StockAnalysis = () => {
   
   const [stockData, setStockData] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  const quoteCurrency =
+    stockData?.metadata?.currency ||
+    (/\.(NS|BO)$/i.test(formData.ticker) ? 'INR' : 'USD');
 
   const availableIndicators = TECHNICAL_INDICATORS;
 
@@ -330,14 +334,14 @@ const StockAnalysis = () => {
                 <div className="stat-row">
                   <span>Current Price:</span>
                   <span className="text-info">
-                    {formatCurrency(stockData.metadata?.price_range?.latest)}
+                    {formatMoney(stockData.metadata?.price_range?.latest, quoteCurrency)}
                   </span>
                 </div>
                 <div className="stat-row">
                   <span>Price Range:</span>
                   <span>
-                    {formatCurrency(stockData.metadata?.price_range?.min)} - 
-                    {formatCurrency(stockData.metadata?.price_range?.max)}
+                    {formatMoney(stockData.metadata?.price_range?.min, quoteCurrency)} - 
+                    {formatMoney(stockData.metadata?.price_range?.max, quoteCurrency)}
                   </span>
                 </div>
                 <div className="stat-row">

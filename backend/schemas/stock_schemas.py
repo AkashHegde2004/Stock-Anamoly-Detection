@@ -119,6 +119,7 @@ class PredictionResponse(BaseModel):
     predictions: List[PredictionPoint]
     model_metrics: Dict[str, float]
     last_actual_price: float
+    currency: str = Field(default="INR", description="ISO 4217 currency for displaying prices")
 
 class RiskMetrics(BaseModel):
     """Risk analysis metrics"""

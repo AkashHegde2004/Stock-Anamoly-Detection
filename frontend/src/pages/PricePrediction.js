@@ -3,7 +3,7 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { Line } from 'react-chartjs-2';
 import { PREDICTION_HORIZONS, DEFAULT_STOCKS } from '../config/api';
-import { formatCurrency, formatPercentage, formatDate, formatErrorMessage, getDefaultDateRange, getValueColor } from '../utils/formatters';
+import { formatMoney, formatPercentage, formatDate, formatErrorMessage, getDefaultDateRange, getValueColor } from '../utils/formatters';
 
 const PricePrediction = () => {
   const defaultDates = getDefaultDateRange();
@@ -126,6 +126,10 @@ const PricePrediction = () => {
     };
   };
 
+  const predCurrency =
+    predictions?.currency ||
+    (/\.(NS|BO)$/i.test(formData.ticker) ? 'INR' : 'USD');
+
   return (
     <div className="price-prediction">
       <div className="card">
@@ -221,12 +225,12 @@ const PricePrediction = () => {
             
             <div className="stats-grid">
               <div className="stat-card">
-                <div className="stat-value">{formatCurrency(predictions.last_actual_price)}</div>
+                <div className="stat-value">{formatMoney(predictions.last_actual_price, predCurrency)}</div>
                 <div className="stat-label">Current Price</div>
               </div>
               <div className="stat-card">
                 <div className="stat-value">
-                  {formatCurrency(predictions.predictions[predictions.predictions.length - 1]?.predicted_price)}
+                  {formatMoney(predictions.predictions[predictions.predictions.length - 1]?.predicted_price, predCurrency)}
                 </div>
                 <div className="stat-label">Predicted Price</div>
               </div>
@@ -292,11 +296,11 @@ const PricePrediction = () => {
                       {formatDate(pred.date)}
                     </div>
                     <div className="prediction-price">
-                      {formatCurrency(pred.predicted_price)}
+                      {formatMoney(pred.predicted_price, predCurrency)}
                     </div>
                     {pred.confidence_lower && pred.confidence_upper && (
                       <div className="prediction-range">
-                        {formatCurrency(pred.confidence_lower)} - {formatCurrency(pred.confidence_upper)}
+                        {formatMoney(pred.confidence_lower, predCurrency)} - {formatMoney(pred.confidence_upper, predCurrency)}
                       </div>
                     )}
                   </div>

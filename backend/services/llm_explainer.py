@@ -13,9 +13,19 @@ from datetime import datetime
 import requests
 from groq import Groq
 
+from env_bootstrap import load_app_environment
 from schemas.stock_schemas import Anomaly, PredictionPoint, RiskMetrics, LLMInsightResponse
 
+# Ensure .env is loaded even if this module is imported before main.py runs
+load_app_environment()
+
 logger = logging.getLogger(__name__)
+
+
+def _clean_api_key(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    return raw.strip().lstrip("\ufeff").strip().strip('"').strip("'").strip()
 
 class LLMExplainerService:
     """
@@ -38,7 +48,7 @@ class LLMExplainerService:
             groq_api_key: Groq API key
         """
         # 1. Initialize Gemini
-        self.gemini_api_key = gemini_api_key or os.getenv('GEMINI_API_KEY')
+        self.gemini_api_key = _clean_api_key(gemini_api_key or os.getenv('GEMINI_API_KEY')) or None
         if not self.gemini_api_key:
             logger.warning("No Gemini API key provided. Gemini features will be disabled.")
             self.gemini_enabled = False
@@ -55,7 +65,7 @@ class LLMExplainerService:
                 self.model = None
         
         # 2. Initialize Groq
-        self.groq_api_key = groq_api_key or os.getenv('GROQ_API_KEY')
+        self.groq_api_key = _clean_api_key(groq_api_key or os.getenv('GROQ_API_KEY')) or None
         if not self.groq_api_key:
             logger.warning("No Groq API key provided. Groq features will be disabled.")
             self.groq_enabled = False
@@ -64,14 +74,64 @@ class LLMExplainerService:
             try:
                 self.groq_client = Groq(api_key=self.groq_api_key)
                 self.groq_enabled = True
+                self._groq_init_error = None
                 logger.info("Groq API initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize Groq API: {str(e)}")
+                self._groq_init_error = str(e)
                 self.groq_enabled = False
                 self.groq_client = None
         
         # Overall service status
         self.enabled = self.gemini_enabled or self.groq_enabled
+        self._groq_init_error: Optional[str] = None
+
+    def get_groq_diagnostics(self) -> Dict[str, object]:
+        """For GET /api/risk/groq-status — no secrets returned."""
+        load_app_environment()
+        key = _clean_api_key(os.getenv("GROQ_API_KEY"))
+        ready = self._ensure_groq() and self.groq_client is not None
+        return {
+            "groq_key_present": bool(key),
+            "groq_key_length": len(key) if key else 0,
+            "groq_client_ready": ready,
+            "init_error": self._groq_init_error,
+        }
+
+    def _ensure_groq(self) -> bool:
+        """
+        Reload GROQ_API_KEY from the environment and create the client if missing.
+        Fixes startup when .env was not on cwd or the key was added after the server started.
+        """
+        load_app_environment()
+        key = _clean_api_key(os.getenv("GROQ_API_KEY"))
+        if not key:
+            self.groq_api_key = None
+            self.groq_enabled = False
+            self.groq_client = None
+            self._groq_init_error = "GROQ_API_KEY is not set or could not be read from backend/.env"
+            logger.warning(
+                "GROQ_API_KEY is empty after load_app_environment(). "
+                "Put GROQ_API_KEY=gsk_... in backend/.env (same folder as main.py), save as UTF-8, then restart the server."
+            )
+            return False
+        if self.groq_client is not None and self.groq_api_key == key and self.groq_enabled:
+            self._groq_init_error = None
+            return True
+        try:
+            self.groq_api_key = key
+            self.groq_client = Groq(api_key=key)
+            self.groq_enabled = True
+            self.enabled = self.gemini_enabled or self.groq_enabled
+            self._groq_init_error = None
+            logger.info("Groq client ready (lazy init)")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to initialize Groq API: {str(e)}")
+            self._groq_init_error = str(e)
+            self.groq_enabled = False
+            self.groq_client = None
+            return False
     
     async def generate_comprehensive_insights(
         self,
@@ -442,73 +502,146 @@ Use simple language and avoid jargon.
             logger.error(f"Error explaining risk metrics: {str(e)}")
             return "Unable to explain risk metrics at this time."
 
+    def _groq_model_candidates(self) -> List[str]:
+        env_model = (os.getenv("GROQ_MODEL") or "").strip()
+        defaults = [
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+            "llama-3.1-70b-versatile",
+            "mixtral-8x7b-32768",
+        ]
+        out: List[str] = []
+        if env_model:
+            out.append(env_model)
+        for m in defaults:
+            if m and m not in out:
+                out.append(m)
+        return out
+
+    @staticmethod
+    def _strip_json_fences(text: str) -> str:
+        t = (text or "").strip()
+        if t.startswith("```"):
+            lines = t.split("\n")
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip().startswith("```"):
+                lines = lines[:-1]
+            t = "\n".join(lines).strip()
+        return t
+
     def generate_groq_risk_report(self, ticker: str, risk_metrics: Dict, risk_interpretation: Dict = None) -> Dict[str, str]:
         """
         Generate a detailed and highly structured risk analysis report using Groq API library.
         """
-        if not self.groq_enabled or not self.groq_client:
+        if not self._ensure_groq() or not self.groq_client:
+            err = self._groq_init_error or "Unknown error"
             return {
-                "executive_summary": "Groq API service is not enabled. Please check your API key.",
+                "executive_summary": (
+                    "Groq could not be used. The API reads GROQ_API_KEY from backend/.env next to main.py. "
+                    "Restart the backend after saving. If you use two terminals, confirm the React app proxies to this same Python process (package.json proxy → http://localhost:8000)."
+                ),
                 "market_implications": "Service unavailable.",
                 "technical_perspective": "Data unavailable.",
                 "drawdown_analysis": "Data unavailable.",
-                "strategic_recommendation": "Please provide a valid GROQ_API_KEY in the .env file."
+                "strategic_recommendation": (
+                    f"Diagnostic detail: {err}. Open GET /api/risk/groq-status in the browser or Swagger /docs for a live check."
+                ),
             }
-        
-        try:
-            volatility = (risk_metrics.get('volatility') or 0) * 100
-            max_drawdown = (risk_metrics.get('max_drawdown') or 0) * 100
-            sharpe_ratio = risk_metrics.get('sharpe_ratio') or 0
-            var_95 = (risk_metrics.get('var_95') or 0) * 100
-            sortino_ratio = risk_metrics.get('sortino_ratio') or 0
 
-            prompt = f"""Generate a comprehensive risk analysis report for {ticker} based on these metrics:
-- Annualized Volatility: {volatility:.2f}%
-- Maximum Drawdown: {max_drawdown:.2f}%
-- Sharpe Ratio: {sharpe_ratio:.3f}
-- Value at Risk (95%): {var_95:.2f}%
-- Sortino Ratio: {sortino_ratio:.3f}
+        volatility = (risk_metrics.get('volatility') or 0) * 100
+        max_drawdown = (risk_metrics.get('max_drawdown') or 0) * 100
+        sharpe_ratio = risk_metrics.get('sharpe_ratio') or 0
+        var_95 = (risk_metrics.get('var_95') or 0) * 100
+        sortino_ratio = risk_metrics.get('sortino_ratio') or 0
+        cvar_95 = (risk_metrics.get('cvar_95') or 0) * 100
+        downside_dev = (risk_metrics.get('downside_deviation') or 0) * 100
+        interpretation_block = json.dumps(risk_interpretation or {}, indent=2)
 
-Return a JSON object with exactly these 5 keys and detailed paragraph values:
-- executive_summary: 3-4 sentence professional overview of the overall risk profile
-- market_implications: 3-4 sentences on how this stock's risk metrics compare to Indian market norms
-- technical_perspective: 3-4 sentences on what volatility and VaR imply for position sizing
-- drawdown_analysis: 2-3 sentences on maximum drawdown and downside protection
-- strategic_recommendation: 3-4 sentences with professional risk-based recommendation (educational only)"""
+        prompt = f"""You are writing for a retail investor researching {ticker}.
 
-            logger.info(f"Generating Groq risk report for {ticker} using llama-3.3-70b-versatile")
-            
-            completion = self.groq_client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are an expert financial risk analyst. Always respond with valid JSON only. No markdown, no code blocks, no extra text — just the raw JSON object."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.3,
-                response_format={"type": "json_object"}
-            )
+Quantitative risk metrics (decimals already scaled to human-readable percentages where noted):
+- Annualized volatility: {volatility:.2f}%
+- Maximum drawdown: {max_drawdown:.2f}%
+- Sharpe ratio: {sharpe_ratio:.3f}
+- Value at Risk (95%, 1-day loss magnitude as % of capital at risk): {var_95:.2f}%
+- Conditional VaR / CVaR (95%): {cvar_95:.2f}%
+- Sortino ratio: {sortino_ratio:.3f}
+- Downside deviation: {downside_dev:.2f}%
 
-            content = completion.choices[0].message.content.strip()
-            
-            # Robust JSON extraction
-            start = content.find('{')
-            end = content.rfind('}') + 1
-            if start != -1 and end > start:
-                return json.loads(content[start:end])
-            return json.loads(content)
-            
-        except Exception as e:
-            logger.error(f"Error generating Groq risk report: {str(e)}")
-            return {
-                "executive_summary": f"Groq API error: {str(e)}",
-                "market_implications": "Analysis failed due to API connection issue.",
-                "technical_perspective": "Data unavailable.",
-                "drawdown_analysis": "Data unavailable.",
-                "strategic_recommendation": "Please check your Groq API status and retry. This is for educational purposes only."
-            }
+System / rule-based interpretation (use as factual anchors; expand and explain, do not contradict without justification):
+{interpretation_block}
+
+Return ONE JSON object with exactly these 5 keys. Each value must be a single string containing rich prose (no bullet lists inside strings):
+- executive_summary: 6–8 sentences. Overall risk posture, time horizon sensitivity, and how metrics fit together.
+- market_implications: 6–8 sentences. Benchmark against typical NSE large-cap / global peers where relevant, regime (risk-on/off) considerations, liquidity/volatility trade-offs.
+- technical_perspective: 6–8 sentences. Volatility clustering, VaR/CVaR for position sizing and stop placement, how Sharpe/Sortino inform reward-for-risk.
+- drawdown_analysis: 5–7 sentences. Worst peak-to-trough context, recovery mindset, tail-risk awareness, diversification caveats.
+- strategic_recommendation: 6–8 sentences. Scenario-based guidance (bull/base/bear), monitoring checklist, educational only — no guaranteed outcomes.
+
+Use clear professional English. Do not include markdown fences or commentary outside the JSON."""
+
+        system_msg = (
+            "You are an expert financial risk analyst for global and Indian equities. "
+            "Reply with a single valid JSON object only. Keys must be exactly: "
+            "executive_summary, market_implications, technical_perspective, drawdown_analysis, strategic_recommendation."
+        )
+
+        last_error = None
+        for model in self._groq_model_candidates():
+            for use_json_mode in (True, False):
+                try:
+                    kwargs = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_msg},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.35,
+                        "max_tokens": 4096,
+                    }
+                    if use_json_mode:
+                        kwargs["response_format"] = {"type": "json_object"}
+
+                    logger.info(f"Generating Groq risk report for {ticker} model={model} json_mode={use_json_mode}")
+                    completion = self.groq_client.chat.completions.create(**kwargs)
+                    raw = completion.choices[0].message.content or ""
+                    content = self._strip_json_fences(raw.strip())
+
+                    start = content.find("{")
+                    end = content.rfind("}") + 1
+                    if start != -1 and end > start:
+                        parsed = json.loads(content[start:end])
+                    else:
+                        parsed = json.loads(content)
+
+                    required = [
+                        "executive_summary",
+                        "market_implications",
+                        "technical_perspective",
+                        "drawdown_analysis",
+                        "strategic_recommendation",
+                    ]
+                    for key in required:
+                        if key not in parsed or not str(parsed.get(key, "")).strip():
+                            parsed[key] = "Analysis incomplete for this section; please retry."
+                    return {k: str(parsed[k]) for k in required}
+
+                except Exception as e:
+                    last_error = e
+                    logger.warning(
+                        f"Groq risk report attempt failed model={model} json_mode={use_json_mode}: {str(e)}"
+                    )
+                    continue
+
+        logger.error(f"Error generating Groq risk report after all retries: {str(last_error)}")
+        return {
+            "executive_summary": f"Groq API error after retries: {str(last_error)}",
+            "market_implications": "Analysis failed — common causes: invalid or expired API key, model not available on your Groq tier, or network issues.",
+            "technical_perspective": "Verify GROQ_API_KEY in backend/.env, optionally set GROQ_MODEL, upgrade the groq package (pip install -U 'groq>=1'), and restart uvicorn.",
+            "drawdown_analysis": "Review quantitative metrics above while LLM service is unavailable.",
+            "strategic_recommendation": "Educational use only — consult a licensed advisor for personal decisions.",
+        }
     
     def generate_risk_insights(
         self, 
@@ -639,14 +772,15 @@ Keep it practical and actionable.
     
     def get_service_status(self) -> Dict[str, any]:
         """Get service status"""
+        self._ensure_groq()
         return {
             'enabled': self.enabled,
             'gemini_enabled': self.gemini_enabled,
             'groq_enabled': self.groq_enabled,
             'gemini_configured': bool(self.gemini_api_key),
-            'groq_configured': bool(self.groq_api_key),
+            'groq_configured': bool(_clean_api_key(os.getenv("GROQ_API_KEY") or self.groq_api_key)),
             'gemini_model': 'gemini-pro' if self.gemini_enabled else None,
-            'groq_model': 'llama-3.3-70b-versatile' if self.groq_enabled else None,
+            'groq_model': (os.getenv('GROQ_MODEL') or 'llama-3.3-70b-versatile') if self.groq_enabled else None,
             'last_check': datetime.now().isoformat()
         }
     

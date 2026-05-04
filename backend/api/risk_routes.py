@@ -160,6 +160,15 @@ async def analyze_risk(request: Dict[str, Any]):
             detail=f"Internal server error during risk analysis: {str(e)}"
         )
 
+@router.get("/groq-status")
+async def groq_status():
+    """
+    Check whether Groq is configured (no API key values are returned).
+    Use when Risk AI insights show 'Groq not enabled' to see missing key vs client error.
+    """
+    return llm_service.get_groq_diagnostics()
+
+
 @router.post("/llm-insights")
 async def get_llm_risk_insights(request: Dict[str, Any]):
     """
